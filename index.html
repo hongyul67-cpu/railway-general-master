@@ -79,6 +79,15 @@
   .muted{color:var(--dim);font-size:13px}
   .pill{display:inline-block;background:#eef2f1;border-radius:99px;padding:2px 10px;
         font-size:12px;font-weight:700;color:var(--dim)}
+  .step-study{border-bottom:1px solid var(--line);padding:8px 0}
+  .step-study summary{font-weight:700;cursor:pointer;color:var(--pri);padding:4px}
+  .step-title{margin-top:12px!important;outline:none}
+  .step-opt{display:flex;align-items:center;gap:10px;line-height:1.5;padding:10px}
+  .step-opt[aria-pressed="true"]:enabled{border-color:var(--pri);background:#ecf7f4}
+  .step-opt span{background:#e8efee;color:#526361;flex:0 0 28px;line-height:28px;text-align:center;border-radius:50%}
+  .step-opt[aria-pressed="true"] span{background:var(--pri);color:white}
+  .step-opt:disabled{opacity:1;cursor:default}
+  .step-combo{color:#9b4e08}
 </style>
 <!-- 단원 자료 모음 — 단원 파일마다 RW.unit({...}) 를 한 번 부릅니다 -->
 <script>
@@ -119,6 +128,7 @@ window.RW = {
     <button class="tab on" data-view="home">🏠 단원</button>
     <button class="tab" data-view="learn">📖 배우기</button>
     <button class="tab" data-view="game">⚡ 용어 번개</button>
+    <button class="tab" data-view="steps">🔧 점검 순서</button>
     <button class="tab" data-view="practice">✏️ 연습 8문항</button>
     <button class="tab" data-view="exam">🏁 종합시험 20문항</button>
     <button class="tab" data-view="wrong">📕 오답노트</button>
@@ -172,7 +182,7 @@ function go(v){
 
 function drawChips(){
   const box = $('#chips'); box.innerHTML='';
-  if(view==='home' || view==='wrong' || view==='video'){ box.style.display='none'; return; }
+  if(view==='home' || view==='steps' || view==='wrong' || view==='video'){ box.style.display='none'; return; }
   box.style.display='';
   const list = [{id:'all', short:'전체'}].concat(ready());
   if(view==='exam'){ box.appendChild(el('<span class="muted">종합시험은 준비된 모든 단원에서 고릅니다.</span>')); return; }
@@ -188,6 +198,7 @@ function render(){
   const v = $('#view'); v.innerHTML='';
   if(view==='home')     return renderHome(v);
   if(view==='learn')    return renderLearn(v);
+  if(view==='steps')    return stepIntro(v);
   if(view==='game')     return renderGameStart(v);
   if(view==='practice') return startQuiz(v,'practice');
   if(view==='exam')     return startQuiz(v,'exam');
@@ -219,6 +230,12 @@ function renderHome(v){
 function renderLearn(v){
   const L = pick('learn');
   if(!L.length){ v.appendChild(el('<div class="empty">이 단원의 배우기는 준비 중입니다.</div>')); return; }
+  const offer=stepUnits().some(u=>u.id===ST.unit);
+  if(offer){
+    const jump=el('<div class="card row"><b>가상 점검표  ·  수업용</b><button class="btn btn-primary">점검 순서 익히기</button></div>');
+    jump.querySelector('button').onclick=()=>go('steps');
+    v.appendChild(jump);
+  }
   L.forEach(c=>{
     const card = el(`<div class="card">
       <span class="pill">${esc(c.unit)}${c.sec?' · '+esc(c.sec):''}</span>
@@ -233,6 +250,10 @@ function renderLearn(v){
   v.appendChild(el(`<div class="card row"><b>다 읽었으면</b>
     <button class="btn btn-primary" id="goGame">⚡ 용어 번개</button>
     <button class="btn" id="goPractice">✏️ 연습 ${CFG.practiceN}문항</button></div>`));
+  if(offer){
+    const b=el('<button class="btn" id="goSteps">🔧 점검 순서</button>');
+    b.onclick=()=>go('steps'); $('#goGame').after(b);
+  }
   $('#goGame').onclick = ()=>go('game');
   $('#goPractice').onclick = ()=>go('practice');
 }
@@ -308,6 +329,101 @@ function drawGame(v){
     if(r<=0) finish1(null, null);
   }, 100);
 }
+/* 순서 맞추기 — 단원별 steps 배열로 만든다. 연습 전에는 정순을 공개한다. */
+function stepUnits(){ return ready().filter(u=>u.steps && u.steps.length); }
+function stepIntro(v){
+  const units=stepUnits();
+  if(!units.length){ v.appendChild(el('<div class="empty">현재 열 수 있는 점검표가 없습니다.</div>')); return; }
+  units.forEach(u=>{
+    const panel=el('<section class="card"></section>');
+    panel.innerHTML='<span class="pill">'+esc(u.short)+'</span><h3>점검 순서 맞추기 · '+u.steps.length+'문제</h3>'+
+      '<div class="body">가상 점검표에서 무엇을 먼저 확인할까요? 아래 제목을 눌러 순서를 익힌 뒤, 게임에서 네 단계를 차례로 고르세요. 실제 차량에서는 정비 담당자가 차량별 지침을 따릅니다.</div>';
+    u.steps.forEach(item=>{
+      const block=el('<details class="step-study"><summary>'+esc(item.t)+'</summary><ol>'+
+        item.order.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ol><p>'+esc(item.why)+'</p></details>');
+      panel.appendChild(block);
+    });
+    const row=el('<div class="row" style="margin-top:15px"><button class="btn btn-primary step-start">순서 게임 시작</button><button class="btn step-back">장치별 배우기</button></div>');
+    row.querySelector('.step-start').onclick=()=>playSteps(v,u);
+    row.querySelector('.step-back').onclick=()=>{ST.unit=u.id;save();go('learn');};
+    panel.appendChild(row);v.appendChild(panel);
+  });
+}
+function playSteps(v,u){
+  const tasks=shuffle(u.steps), n=tasks.length, started=Date.now(), missed=[];
+  let i=0, combo=0, best=0;
+  function show(){
+    const it=tasks[i], picked=[], order=it.order;
+    const choices=shuffle(order.map((t,j)=>j));
+    if(choices.every((x,j)=>x===j)) choices.push(choices.shift());
+    let graded=false;
+    v.innerHTML='<div class="progress"><i style="width:'+100*i/n+'%"></i></div>';
+    const panel=el('<section class="card"><div class="row"><span class="qnum">'+(i+1)+' / '+n+' · '+(i-missed.length)+'개 정답</span><span class="pill">'+esc(it.t)+'</span><b class="step-combo"></b></div>'+
+      '<h3 class="step-title" tabindex="-1">'+esc(it.task)+'</h3><p class="muted">먼저 할 일부터 누르세요. 채점 전에는 번호를 다시 누르면 선택이 풀립니다.</p>'+
+      '<div class="step-list"></div><div class="row"><button class="btn btn-primary step-grade" disabled>채점하기</button><button class="btn step-reset" disabled>선택 지우기</button><span class="step-count muted" aria-live="polite"></span></div><div class="step-feed" aria-live="polite"></div></section>');
+    v.appendChild(panel);
+    const list=panel.querySelector('.step-list'),grade=panel.querySelector('.step-grade'),reset=panel.querySelector('.step-reset');
+    const buttons=choices.map(j=>{
+      const b=el('<button class="choice step-opt"><span></span>'+esc(order[j])+'</button>');
+      b.onclick=()=>{
+        if(graded)return;
+        const p=picked.indexOf(j);
+        if(p<0)picked.push(j);else picked.splice(p,1);
+        paint();
+      };
+      list.appendChild(b);return b;
+    });
+    function paint(){
+      buttons.forEach((b,j)=>{
+        const k=picked.indexOf(choices[j]);
+        b.querySelector('span').textContent=k<0?'·':k+1;
+        b.setAttribute('aria-pressed',String(k>=0));
+      });
+      grade.disabled=picked.length!==order.length;
+      reset.disabled=!picked.length;
+      panel.querySelector('.step-count').textContent=picked.length+' / '+order.length+' 선택';
+    }
+    paint();
+    panel.querySelector('.step-title').focus({preventScroll:true});
+    panel.scrollIntoView({block:'start'});
+    reset.onclick=()=>{if(!graded){picked.length=0;paint();}};
+    grade.onclick=()=>{
+      if(graded||picked.length!==order.length)return;
+      graded=true; grade.disabled=reset.disabled=true;
+      const ok=picked.every((x,j)=>x===j);
+      if(ok){combo++; best=Math.max(best,combo);}else{combo=0;missed.push(it);}
+      buttons.forEach((b,j)=>{
+        b.disabled=true;
+        b.classList.add(picked.indexOf(choices[j])===choices[j]?'correct':'wrong');
+      });
+      panel.querySelector('.step-combo').textContent=combo>1?'🔥 '+combo+'연속 정답':'';
+      panel.querySelector('.qnum').textContent=(i+1)+' / '+n+' · '+(i+1-missed.length)+'개 정답';
+      const feed=panel.querySelector('.step-feed');
+      feed.innerHTML='<div class="explain"><b>'+(ok?'순서가 맞습니다.':'순서를 비교해 보세요.')+'</b><ol>'+
+        order.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ol>'+esc(it.why)+'</div>'+
+        '<button class="btn btn-primary step-next" style="margin-top:12px">'+(i+1===n?'결과 보기':'다음 점검표 →')+'</button>';
+      if(window.FX){if(ok&&FX.burst)FX.burst(grade);if(!ok&&FX.shake)FX.shake(list);}
+      const nx=feed.querySelector('button');
+      nx.onclick=()=>{if(nx.disabled)return;nx.disabled=true;i++;i<n?show():finishSteps();};
+      nx.focus({preventScroll:true});nx.scrollIntoView({block:'nearest'});
+    };
+  }
+  function finishSteps(){
+    const hits=n-missed.length,pct=Math.round(100*hits/n),part='점검 순서 · '+u.short;
+    v.innerHTML='<section class="card"><h3>점검표 검토 완료</h3><div class="score">'+pct+'점</div>'+
+      '<p>'+hits+' / '+n+' 정답 · 최고 '+best+'연속</p><div id="rankBox"></div><div id="rSubmitAnchor"></div>'+
+      '<div class="row" style="margin-top:12px"><button class="btn step-again">순서 복습</button><button class="btn btn-primary step-quiz">연습 '+CFG.practiceN+'문항</button></div></section>';
+    missed.forEach(item=>v.appendChild(el('<section class="card"><h3>'+esc(item.t)+'</h3><ol>'+
+      item.order.map(t=>'<li>'+esc(t)+'</li>').join('')+'</ol>'+esc(item.why)+'</section>')));
+    v.querySelector('.step-again').onclick=()=>go('steps');
+    v.querySelector('.step-quiz').onclick=()=>{ST.unit=u.id;save();go('practice');};
+    mountSubmit({part,pct,correct:hits,total:n,sec:Math.round((Date.now()-started)/1000),wrong:missed.map(x=>x.t)});
+    celebrate(part,pct,missed.length);v.scrollIntoView({block:'start'});
+  }
+  show();
+}
+
+
 function endGame(v){
   stopGame();
   const g = game, n = g.list.length, pct = Math.round(g.hits/n*100), sec = Math.round((Date.now()-g.t0)/1000);
